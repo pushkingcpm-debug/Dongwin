@@ -1,0 +1,62 @@
+rules_version = '2';
+// DONGWIN: tampal di Firebase Console > Firestore Database > Rules > Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    // Hanya emel developer yang SUDAH DISAHKAN mendapat peranan developer.
+    function isDev() {
+      return signedIn() && request.auth.token.email.lower() == 'zammlbb191029@gmail.com';
+    }
+    function expectedRole() { return isDev() ? 'developer' : 'member'; }
+    function okAvatar(a) {
+      return a == null || (a is string && a.size() < 120000
+        && a.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+'));
+    }
+    function okProfile(d) {
+      return d.keys().hasOnly(['name', 'avatar', 'role'])
+        && d.name is string && d.name.size() >= 1 && d.name.size() <= 40
+        && d.role == expectedRole() && okAvatar(d.avatar);
+    }
+
+    match /users/{uid} {
+      allow read: if true;
+      allow create, update: if signedIn() && request.auth.uid == uid && okProfile(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /comments/{id} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['key', 'uid', 'content', 'createdAt', 'likes'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.key is string && request.resource.data.key.size() <= 300
+        && request.resource.data.content is string
+        && request.resource.data.content.size() >= 1 && request.resource.data.content.size() <= 300
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.likes == [];
+      // Suka: hanya medan "likes", dan hanya tambah/buang UID sendiri.
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes'])
+        && request.resource.data.likes is list
+        && request.resource.data.likes.toSet().difference(resource.data.likes.toSet()).hasOnly([request.auth.uid])
+        && resource.data.likes.toSet().difference(request.resource.data.likes.toSet()).hasOnly([request.auth.uid]);
+      allow delete: if signedIn() && (resource.data.uid == request.auth.uid || isDev());
+    }
+
+    match /reviews/{id} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['key', 'uid', 'rating', 'content', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.key is string && request.resource.data.key.size() <= 300
+        && request.resource.data.rating is int && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+        && request.resource.data.content is string && request.resource.data.content.size() <= 500
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+      allow delete: if signedIn() && (resource.data.uid == request.auth.uid || isDev());
+    }
+  }
+}
